@@ -1,0 +1,47 @@
+[project]
+name = "ecommerce-recommender-audit"
+version = "0.1.0"
+description = "Two-stage e-commerce recommender (co-visitation + SVD -> LightGBM LambdaRank) and business tradeoff audit on RetailRocket"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "duckdb>=1.2.0",
+    "pandas>=2.2.0",
+    "numpy>=1.26.0",
+    "scipy>=1.13.0",
+    "pyarrow>=16.0.0",
+    "scikit-learn>=1.5.0",
+    "lightgbm>=4.5.0",
+    "mlflow>=3.0.0",
+    "matplotlib>=3.9.0",
+    "seaborn>=0.13.2",
+    "kaggle>=1.6.0",
+    # Required at runtime by kaggle==2.2.5 (kaggle/models/upload_file.py imports six,
+    # which is omitted from the kaggle 2.2.5 package metadata).
+    "six>=1.16.0",
+    "python-dotenv>=1.0.0",
+]
+
+[project.optional-dependencies]
+# Optional Stage-1 ALS candidate generator. Requires Microsoft Visual C++ 2015-2022
+# Redistributable (vcomp140.dll) on Windows; primary Stage-1 uses scipy.sparse + TruncatedSVD.
+als = ["implicit==0.7.3"]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0.0",
+    "ruff>=0.6.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q --strict-markers"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+extend-exclude = ["*.md", "data", "mlruns", "reports"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W"]

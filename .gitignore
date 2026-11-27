@@ -1,0 +1,72 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+
+# Environment & Secrets (NEVER commit!)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+kaggle.json
+
+# Tool caches
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Datasets & Processed Parquet/CSV (NEVER commit!)
+/data/
+*.csv
+*.parquet
+*.zip
+*.gz
+
+# Tracked Report Outputs (negation rules placed AFTER *.csv)
+!reports/*.csv
+!reports/*.json
+!reports/figures/*.png
+
+# MLflow Tracking & Trained Model Binaries
+mlflow.db*
+mlruns/
+mlartifacts/
+models/*.pkl
+models/*.lgb
+models/*.joblib
+models/*.txt
+
+# Runtime logs & temporary files
+*.log
+*.tmp
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
