@@ -81,25 +81,52 @@ Across the complete RetailRocket behavioral dataset (`2,756,101` events over `4.
 #### Funnel Conversion Summary (`reports/funnel_summary.csv`)
 
 <!-- METRICS:M2_FUNNEL_START -->
-| Stage | Events / Visitors | Conversion Rate | Source |
-| --- | --- | --- | --- |
-| `view -> addtocart -> transaction` | `[FILL AFTER RUNNING MILESTONE 2]` | `[POPULATE FROM reports/funnel_summary.csv AFTER RUNNING]` | `reports/funnel_summary.csv` |
+| Slice | Views | Add-to-Cart | Transactions | Event View→Cart | Event Cart→Buy | Visitor View→Buy |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| **Overall (`all`)** | 2,664,312 | 69,332 | 22,457 | 2.60% | 32.39% | 0.83% |
+| Root Category `140` | 696,282 | 21,023 | 7,563 | 3.02% | 35.97% | 1.18% |
+| Root Category `1600` | 327,274 | 9,625 | 2,742 | 2.94% | 28.49% | 1.05% |
+| Root Category `1532` | 324,378 | 8,296 | 2,823 | 2.56% | 34.03% | 0.80% |
+| Root Category `1482` | 271,113 | 8,940 | 2,174 | 3.30% | 24.32% | 0.90% |
+| Root Category `-1` | 254,277 | 833 | 475 | 0.33% | 57.02% | 0.11% |
+
+*Showing overall + top 5 root categories from `185` total slices (overall, daily, weekly, root_category) in [`reports/funnel_summary.csv`](reports/funnel_summary.csv).*
+
+![Funnel Conversion Drop-Off](reports/figures/funnel_conversion_dropoff.png)
 <!-- METRICS:M2_FUNNEL_END -->
 
 #### Long-Tail SKU Concentration (`reports/sku_pareto_summary.csv`)
 
 <!-- METRICS:M2_PARETO_START -->
-| Cohort / Slice | Share of Events | Gini / Concentration | Source |
-| --- | --- | --- | --- |
-| Top SKUs vs. Long Tail | `[FILL AFTER RUNNING MILESTONE 2]` | `[POPULATE FROM reports/sku_pareto_summary.csv AFTER RUNNING]` | `reports/sku_pareto_summary.csv` |
+| Universe | Metric | Total SKUs | Zero-Activity Share | Exact Gini | SKUs for 80% Vol | Top 1% Vol Share | Top 20% Vol Share |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `full_catalog` | `total_events` | 466,868 | 49.65% | 0.8688 | 10.75% | 32.55% | 90.74% |
+| `active_event_skus` | `total_events` | 235,061 | 0.00% | 0.7394 | 21.35% | 22.95% | 78.71% |
+| `full_catalog` | `view_count` | 466,868 | 49.70% | 0.8668 | 10.96% | 32.25% | 90.49% |
+| `active_event_skus` | `view_count` | 235,061 | 0.09% | 0.7354 | 21.78% | 22.72% | 78.32% |
+| `full_catalog` | `addtocart_count` | 466,868 | 94.88% | 0.9740 | 2.41% | 56.27% | 100.00% |
+| `active_event_skus` | `addtocart_count` | 235,061 | 89.83% | 0.9484 | 4.79% | 40.70% | 100.00% |
+| `full_catalog` | `transaction_count` | 466,868 | 97.42% | 0.9838 | 1.61% | 67.24% | 100.00% |
+| `active_event_skus` | `transaction_count` | 235,061 | 94.88% | 0.9679 | 3.21% | 48.19% | 100.00% |
+| `available_catalog` | `total_events` | 103,825 | 11.84% | 0.7812 | 17.67% | 23.67% | 82.49% |
+| `available_catalog` | `transaction_count` | 103,825 | 92.81% | 0.9555 | 4.44% | 41.08% | 100.00% |
+
+![SKU Long-Tail Pareto & Visitor Cohorts](reports/figures/sku_long_tail_pareto.png)
 <!-- METRICS:M2_PARETO_END -->
 
 #### Visitor Frequency & Cold-Start Share (`reports/cohort_cold_start_summary.csv`)
 
 <!-- METRICS:M2_COHORT_START -->
-| Visitor Cohort | Share of Visitors | Activity Summary | Source |
-| --- | --- | --- | --- |
-| Cold-Start (`<= 1` event) vs. Returning | `[FILL AFTER RUNNING MILESTONE 2]` | `[POPULATE FROM reports/cohort_cold_start_summary.csv AFTER RUNNING]` | `reports/cohort_cold_start_summary.csv` |
+| Breakdown | Cohort | Visitors | Visitor Share | Event Share | Transactions | Visitor Conv. Rate | Avg Events/Visitor |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `cold_start_split` | `cold_start (<=1)` | 1,001,560 | 71.15% | 36.34% | 70 | 0.01% | 1.00 |
+| `cold_start_split` | `returning (2+)` | 406,020 | 28.85% | 63.66% | 22,387 | 2.87% | 4.32 |
+| `frequency_cohort` | `1` | 1,001,560 | 71.15% | 36.34% | 70 | 0.01% | 1.00 |
+| `frequency_cohort` | `2-5` | 347,367 | 24.68% | 33.41% | 5,356 | 1.49% | 2.65 |
+| `frequency_cohort` | `6-20` | 52,596 | 3.74% | 17.31% | 6,960 | 9.42% | 9.07 |
+| `frequency_cohort` | `21+` | 6,057 | 0.43% | 12.94% | 10,071 | 25.18% | 58.87 |
+| `session_cohort` | `single_session (1)` | 1,225,947 | 87.10% | 61.13% | 6,472 | 0.43% | 1.37 |
+| `session_cohort` | `repeat_session (2+)` | 181,633 | 12.90% | 38.87% | 15,985 | 3.52% | 5.90 |
 <!-- METRICS:M2_COHORT_END -->
 
 ### 3. Two-Stage Recommender Performance (`reports/recommender_metrics.json`)
@@ -108,26 +135,61 @@ Across the complete RetailRocket behavioral dataset (`2,756,101` events over `4.
 
 <!-- METRICS:M3_RECOMMENDER_START -->
 | Model | NDCG@5 | NDCG@10 | Recall@10 | MRR@10 |
-| --- | --- | --- | --- | --- |
-| `popularity_baseline` | `[FILL AFTER RUNNING MILESTONE 3]` | `[FILL AFTER RUNNING MILESTONE 3]` | `[FILL AFTER RUNNING MILESTONE 3]` | `[FILL AFTER RUNNING MILESTONE 3]` |
-| `covisitation_only` | `[FILL AFTER RUNNING MILESTONE 3]` | `[FILL AFTER RUNNING MILESTONE 3]` | `[FILL AFTER RUNNING MILESTONE 3]` | `[FILL AFTER RUNNING MILESTONE 3]` |
-| `svd_bm25_only` | `[FILL AFTER RUNNING MILESTONE 3]` | `[FILL AFTER RUNNING MILESTONE 3]` | `[FILL AFTER RUNNING MILESTONE 3]` | `[FILL AFTER RUNNING MILESTONE 3]` |
-| `lgbm_lambdarank` | `[FILL AFTER RUNNING MILESTONE 3]` | `[FILL AFTER RUNNING MILESTONE 3]` | `[FILL AFTER RUNNING MILESTONE 3]` | `[FILL AFTER RUNNING MILESTONE 3]` |
+| --- | ---: | ---: | ---: | ---: |
+| `popularity_baseline` | 0.0027 | 0.0035 | 0.0063 | 0.0032 |
+| `covisitation_only` | 0.0035 | 0.0047 | 0.0085 | 0.0044 |
+| `svd_bm25_only` | 0.0020 | 0.0026 | 0.0045 | 0.0025 |
+| `lgbm_lambdarank` | 0.0070 | 0.0081 | 0.0114 | 0.0084 |
+
+*Run Date: `2026-11-27` | Peak RSS: `1875.51 MB` (`<= 2,560 MB` budget) | Chronological Split: `1,929,270` train / `413,415` val / `413,416` test events (`30,000` test queries) | Stage 1 Recall: Co-Visitation@50 = `0.77%`, BM25+SVD@50 = `0.24%`, Union@100 = `2.78%` | LGBMRanker by Segment (Full-Truth NDCG@10): Cold-Start = `0.0035`, Returning = `0.1010`.*
 <!-- METRICS:M3_RECOMMENDER_END -->
 
 ### 4. Business Tradeoff Audit Summary & Deployment Recommendations (`reports/tradeoff_audit_summary.csv`)
 
 <!-- METRICS:M4_TRADEOFF_START -->
-| Audit Section | Segment | Model / Alpha | Metric | Value |
-| --- | --- | --- | --- | --- |
-| `audit_1_popularity_vs_discovery` | `all` | `pop_score` / `covis_score` / `lgbm_score` | `gini_at_10`, `catalog_coverage_at_10`, `tail_item_share_at_10` | `[POPULATE FROM reports/tradeoff_audit_summary.csv AFTER RUNNING]` |
-| `audit_2_cold_start_vs_returning` | `cold_start` / `returning` | `pop_score`..`lgbm_score` | `ndcg_at_10`, `recall_at_10`, `hit_rate_at_10` | `[POPULATE FROM reports/tradeoff_audit_summary.csv AFTER RUNNING]` |
-| `audit_3_ctr_vs_margin_pareto` | `alpha_sweep` | `alpha=0.0`..`alpha=1.0` | `expected_ctr_at_10`, `expected_gross_margin_at_10` | `[POPULATE FROM reports/tradeoff_audit_summary.csv AFTER RUNNING]` |
+#### Audit 1 — Popularity Bias vs. Catalog Discovery (@10)
+
+| Ranker | Gini@10 | Catalog Coverage@10 | Bottom-80% Tail Share@10 | Mean Item Train Views@10 |
+| --- | ---: | ---: | ---: | ---: |
+| `pop_score` | 1.0000 | 0.021% | 0.000000 | 1,032.9 |
+| `covis_score` | 0.9983 | 3.114% | 0.000003 | 733.5 |
+| `lgbm_score` | 0.9987 | 2.694% | 0.000000 | 771.3 |
+
+![Audit 1: Popularity Bias vs. Catalog Discovery](reports/figures/audit_1_popularity_vs_discovery.png)
+
+#### Audit 2 — Cold-Start vs. Returning Visitor Performance (@10)
+
+| Segment | Users | Ranker | NDCG@10 | Recall@10 | HitRate@10 |
+| --- | ---: | --- | ---: | ---: | ---: |
+| `cold_start` | 28,593 | `pop_score` | 0.0040 | 0.0080 | 0.0086 |
+| `cold_start` | 28,593 | `covis_score` | 0.0028 | 0.0057 | 0.0060 |
+| `cold_start` | 28,593 | `svd_score` | 0.0023 | 0.0048 | 0.0051 |
+| `cold_start` | 28,593 | `lgbm_score` | 0.0042 | 0.0077 | 0.0081 |
+| `returning` | 1,407 | `pop_score` | 0.0096 | 0.0200 | 0.0270 |
+| `returning` | 1,407 | `covis_score` | 0.0666 | 0.1228 | 0.1336 |
+| `returning` | 1,407 | `svd_score` | 0.0191 | 0.0239 | 0.0284 |
+| `returning` | 1,407 | `lgbm_score` | 0.1188 | 0.1574 | 0.1656 |
+
+![Audit 2: Cold-Start vs. Returning Visitor Ranking Performance](reports/figures/audit_2_cold_start_vs_returning.png)
+
+#### Audit 3 — CTR Optimization vs. Expected Gross Margin Pareto Sweep (@10)
+
+| Weight (`alpha`) | Expected CTR Proxy@10 | Expected Gross Margin@10 (Proxy Units) | NDCG@10 | Margin Delta vs `alpha=1.0` | CTR Delta vs `alpha=1.0` |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `alpha=0.0` | 0.000728 | 86.19 | 0.0066 | +16.94% | -11.00% |
+| `alpha=0.2` | 0.000728 | 86.19 | 0.0066 | +16.94% | -11.00% |
+| `alpha=0.4` | 0.000728 | 86.19 | 0.0066 | +16.94% | -11.00% |
+| `alpha=0.5` | 0.000728 | 86.19 | 0.0066 | +16.94% | -11.00% |
+| `alpha=0.6` | 0.000728 | 86.19 | 0.0066 | +16.94% | -11.00% |
+| `alpha=0.8` | 0.000728 | 86.19 | 0.0066 | +16.94% | -11.00% |
+| `alpha=1.0` | 0.000818 | 73.71 | 0.0096 | +0.00% | +0.00% |
+
+![Audit 3: CTR Optimization vs. Expected Gross Margin Tradeoff](reports/figures/audit_3_ctr_vs_margin_pareto.png)
 <!-- METRICS:M4_TRADEOFF_END -->
 
 1. **Enforce Popularity-Bias Dampening & Tail Exposure Guardrails** (`reports/figures/audit_1_popularity_vs_discovery.png`): Replace pure popularity carousels with the Stage 2 `LGBMRanker` hybrid and monitor `gini_at_10` plus bottom-80% `tail_item_share_at_10` as release gates so long-tail inventory receives consistent exposure.
 2. **Route Cold-Start Traffic (`is_cold_start_user == 1`) Explicitly** (`reports/figures/audit_2_cold_start_vs_returning.png`): Route returning visitors (`>= 2` events) through full collaborative co-visitation + BM25-SVD + `LGBMRanker`, while serving cold-start visitors availability-filtered popularity + category-diverse fallbacks rather than noisy zero-history embeddings.
-3. **Adopt Margin-Aware `alpha`-Blended Reranking** (`reports/figures/audit_3_ctr_vs_margin_pareto.png`): Deploy $\text{score}(\alpha) = \alpha \cdot p_{\text{click\_proxy}} + (1 - \alpha) \cdot \text{norm}(p_{\text{click\_proxy}} \cdot \text{expected\_unit\_margin})$ at an operating point on the Pareto knee (e.g., $\alpha \in [0.4, 0.6]$) where expected unit margin improves substantially with minimal CTR proxy sacrifice.
+3. **Adopt Scale-Normalized Margin-Aware Reranking** (`reports/figures/audit_3_ctr_vs_margin_pareto.png`): Under $\text{score}(\alpha) = \alpha \cdot p_{\text{click\_proxy}} + (1 - \alpha) \cdot \text{norm}(p_{\text{click\_proxy}} \cdot \text{expected\_unit\_margin})$, shifting from pure CTR (`alpha=1.0`) to margin-weighted reranking (`alpha=0.0`–`0.8`) lifts expected gross margin proxy by `+16.94%` (`73.71` → `86.19`) at an `-11.00%` CTR proxy tradeoff (`0.000818` → `0.000728`). Crucially, our audit exposes a practical production calibration pitfall: because calibrated `p_click_proxy` sits near `~8e-4` while `norm(EV)` spans `[0, 1]`, the normalized margin term dominates for all `alpha <= 0.8`. In production, normalize **both** `p_click_proxy` and expected margin per visitor (or sweep fine-grained `alpha` around the calibrated CTR scale) to expose a smooth interior Pareto knee.
 
 ### 5. Transparent Price/Margin Proxy Disclosure & Online Validation Plan
 

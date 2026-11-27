@@ -142,7 +142,7 @@ def resolve_root_categories(cat_df: pd.DataFrame) -> pd.DataFrame:
                 cycle_start = path.index(parent)
                 return min(path[cycle_start:])
             if parent not in parent_map:
-                return parent
+                return curr
             seen.add(parent)
             path.append(parent)
             curr = parent
