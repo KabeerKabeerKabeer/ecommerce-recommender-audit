@@ -1,6 +1,6 @@
 {
   "run_date": "2026-11-27",
-  "peak_rss_mb": 1875.51,
+  "peak_rss_mb": 1908.17,
   "split": {
     "train_events": 1929270,
     "val_events": 413415,
@@ -55,5 +55,55 @@
       "recall_at_10": 0.12164396097175809,
       "mrr_at_10": 0.1124832188265024
     }
-  }
+  },
+  "scoring_latency_ms": {
+    "candidates_per_query": 60.0,
+    "n_queries": 500.0,
+    "p50_ms": 0.1523,
+    "p95_ms": 0.2301,
+    "p99_ms": 0.3753,
+    "mean_ms": 0.167
+  },
+  "feature_importance_top10": [
+    {
+      "feature": "user_item_prior_events",
+      "gain_share": 0.31077
+    },
+    {
+      "feature": "svd_rank",
+      "gain_share": 0.16003
+    },
+    {
+      "feature": "covis_rank",
+      "gain_share": 0.100105
+    },
+    {
+      "feature": "user_unique_items",
+      "gain_share": 0.058706
+    },
+    {
+      "feature": "item_views_7d",
+      "gain_share": 0.055095
+    },
+    {
+      "feature": "item_pop_7d_ratio",
+      "gain_share": 0.043798
+    },
+    {
+      "feature": "svd_score",
+      "gain_share": 0.041758
+    },
+    {
+      "feature": "user_event_count",
+      "gain_share": 0.040169
+    },
+    {
+      "feature": "item_conv_rate",
+      "gain_share": 0.034989
+    },
+    {
+      "feature": "expected_unit_margin",
+      "gain_share": 0.027498
+    }
+  ]
 }

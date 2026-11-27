@@ -1,9 +1,7 @@
-"""Fast synthetic smoke tests covering schemas, Stage 1, LGBMRanker, and audits."""
+"""Fast synthetic test suite covering DuckDB ETL, SQL analytics, recommender, and audits."""
 
 from __future__ import annotations
 
-import importlib
-import importlib.util
 from pathlib import Path
 
 import numpy as np
@@ -12,6 +10,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
+from src.analytics.funnel_cohorts import run_analytics
 from src.audit.tradeoff_audit import (
     compute_alpha_rerank_scores,
     compute_gini,
@@ -19,48 +18,21 @@ from src.audit.tradeoff_audit import (
     run_audit_2_cold_start_vs_returning,
     run_audit_3_ctr_vs_margin,
 )
+from src.data.prepare import prepare_all, resolve_root_categories
 from src.recommender.candidates import Stage1Retriever
 from src.recommender.features import build_feature_matrix
 from src.recommender.ranker import (
+    benchmark_scoring_latency,
     calibrate_p_click_proxy,
+    export_feature_importance,
     make_lgb_groups,
     train_lambdarank,
 )
 from src.recommender.split import sample_query_visitors
 
 
-def _resolve_root_categories_standalone(cat_df: pd.DataFrame) -> pd.DataFrame:
-    """Iterative cycle-safe root category resolver matching SCOPE.md contract."""
-    parent_map: dict[int, int | None] = {}
-    for cid, pid in zip(cat_df["categoryid"], cat_df["parentid"], strict=True):
-        parent_map[int(cid)] = None if pd.isna(pid) else int(pid)
-
-    roots: list[int] = []
-    for cid in cat_df["categoryid"]:
-        curr = int(cid)
-        seen: set[int] = set()
-        while True:
-            parent = parent_map.get(curr)
-            if (
-                parent is None
-                or parent not in parent_map
-                or parent in seen
-                or parent == curr
-            ):
-                roots.append(curr)
-                break
-            seen.add(curr)
-            curr = parent
-
-    out = cat_df.copy()
-    out["categoryid"] = out["categoryid"].astype(np.int64)
-    out["parentid"] = out["parentid"].astype("Int64")
-    out["root_categoryid"] = pd.Series(roots, index=out.index, dtype=np.int64)
-    return out
-
-
 def _make_synthetic_items(n_items: int = 24) -> pd.DataFrame:
-    """Build synthetic items_enriched DataFrame matching SCOPE.md schema."""
+    """Build synthetic items_enriched DataFrame matching the Parquet contract."""
     rng = np.random.default_rng(42)
     item_ids = np.arange(1000, 1000 + n_items, dtype=np.int64)
     prices = rng.uniform(10.0, 200.0, size=n_items).astype(np.float32)
@@ -99,14 +71,70 @@ def _make_synthetic_events(n_users: int = 12, n_items: int = 24) -> pd.DataFrame
                 "timestamp_ms": base_ts + step * 3_600_000,
                 "visitorid": vid,
                 "itemid": iid,
-                "event_code": 3 if ev == "transaction" else (2 if ev == "addtocart" else 1),
+                "event_code": 3
+                if ev == "transaction"
+                else (2 if ev == "addtocart" else 1),
             }
         )
     return pd.DataFrame(rows)
 
 
-def test_parquet_schemas_match_scope_contract(tmp_path: Path) -> None:
-    """Validate exact column names and PyArrow dtypes for all 4 processed Parquets."""
+def _write_synthetic_raw_csvs(raw_dir: Path) -> None:
+    """Create minimal valid RetailRocket-formatted CSVs for ETL/SQL tests."""
+    raw_dir.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame(
+        {
+            "categoryid": [10, 100, 20, 200],
+            "parentid": [None, 10, None, 20],
+        }
+    ).to_csv(raw_dir / "category_tree.csv", index=False)
+
+    base_ts = 1_433_000_000_000
+    pd.DataFrame(
+        {
+            "timestamp": [
+                base_ts,
+                base_ts + 60_000,
+                base_ts + 120_000,
+                base_ts + 3_600_000,
+                base_ts + 7_200_000,
+                base_ts + 7_260_000,
+            ],
+            "visitorid": [1, 1, 1, 2, 3, 3],
+            "event": [
+                "view",
+                "addtocart",
+                "transaction",
+                "view",
+                "view",
+                "addtocart",
+            ],
+            "itemid": [101, 101, 101, 102, 103, 103],
+            "transactionid": ["", "", "9001", "", "", ""],
+        }
+    ).to_csv(raw_dir / "events.csv", index=False)
+
+    pd.DataFrame(
+        {
+            "timestamp": [base_ts, base_ts, base_ts, base_ts],
+            "itemid": [101, 101, 101, 102],
+            "property": ["categoryid", "available", "790", "categoryid"],
+            "value": ["100", "1", "n1200.00", "200"],
+        }
+    ).to_csv(raw_dir / "item_properties_part1.csv", index=False)
+
+    pd.DataFrame(
+        {
+            "timestamp": [base_ts, base_ts, base_ts],
+            "itemid": [102, 103, 104],
+            "property": ["available", "790", "available"],
+            "value": ["1", "n450.00", "0"],
+        }
+    ).to_csv(raw_dir / "item_properties_part2.csv", index=False)
+
+
+def test_parquet_schemas_match_contract(tmp_path: Path) -> None:
+    """Validate exact column names and PyArrow dtypes for processed Parquets."""
     events_tbl = pa.Table.from_pydict(
         {
             "timestamp_ms": [1_433_000_000_000],
@@ -175,6 +203,45 @@ def test_parquet_schemas_match_scope_contract(tmp_path: Path) -> None:
     assert str(preds_back["item_train_views"].dtype) == "int32"
 
 
+def test_duckdb_prepare_etl_end_to_end(tmp_path: Path) -> None:
+    """Run DuckDB prepare_all on synthetic CSVs and verify schemas and bounds."""
+    raw_dir = tmp_path / "raw"
+    proc_dir = tmp_path / "processed"
+    _write_synthetic_raw_csvs(raw_dir)
+
+    counts = prepare_all(raw_dir, proc_dir, memory_limit="512MB", threads=1)
+    assert counts == {"events": 6, "categories": 4, "items": 4}
+
+    ev_schema = pq.read_schema(proc_dir / "events.parquet")
+    assert ev_schema.field("event_ts").type == pa.timestamp("ms", tz="UTC")
+
+    items = pd.read_parquet(proc_dir / "items_enriched.parquet")
+    assert (items["price_proxy"] > 0.01).all()
+    assert items["margin_rate"].between(0.18, 0.42).all()
+    assert set(items["available"].unique()).issubset({0, 1})
+
+
+def test_duckdb_funnel_and_cohorts_sql(tmp_path: Path) -> None:
+    """Execute sql/funnel_and_cohorts.sql end-to-end on synthetic Parquet data."""
+    raw_dir = tmp_path / "raw"
+    proc_dir = tmp_path / "processed"
+    reports_dir = tmp_path / "reports"
+    _write_synthetic_raw_csvs(raw_dir)
+    prepare_all(raw_dir, proc_dir, memory_limit="512MB", threads=1)
+
+    outputs = run_analytics(
+        processed_dir=proc_dir,
+        reports_dir=reports_dir,
+        sql_path=Path("sql/funnel_and_cohorts.sql"),
+        threads=1,
+    )
+    for out_path in outputs.values():
+        assert out_path.exists() and out_path.stat().st_size > 0
+
+    cohort_df = pd.read_csv(outputs["cohort_csv"])
+    assert cohort_df.groupby("cohort_type")["visitor_share"].sum().sub(1.0).abs().max() < 1e-6
+
+
 def test_category_tree_cycle_safe_root_resolution() -> None:
     """Verify cycle-safe root resolution handles chains, self-loops, 2-cycles, orphans."""
     raw_tree = pd.DataFrame(
@@ -183,20 +250,7 @@ def test_category_tree_cycle_safe_root_resolution() -> None:
             "parentid": pd.Series([pd.NA, 10, 20, 31, 30, 999], dtype="Int64"),
         }
     )
-
-    spec = importlib.util.find_spec("src.data.prepare")
-    resolved: pd.DataFrame | None = None
-    if spec is not None:
-        mod = importlib.import_module("src.data.prepare")
-        for fn_name in ("resolve_root_categories", "resolve_category_roots"):
-            fn = getattr(mod, fn_name, None)
-            if callable(fn):
-                candidate = fn(raw_tree)
-                if isinstance(candidate, pd.DataFrame) and "root_categoryid" in candidate:
-                    resolved = candidate
-                    break
-    if resolved is None:
-        resolved = _resolve_root_categories_standalone(raw_tree)
+    resolved = resolve_root_categories(raw_tree)
 
     assert len(resolved) == len(raw_tree)
     assert resolved["root_categoryid"].isna().sum() == 0
@@ -209,8 +263,8 @@ def test_category_tree_cycle_safe_root_resolution() -> None:
     assert root_map[40] == 40
 
 
-def test_lgbm_ranker_group_contiguity_and_fit() -> None:
-    """Verify contiguous visitorid group invariants and real LGBMRanker fit/predict."""
+def test_lgbm_ranker_group_contiguity_latency_and_importance(tmp_path: Path) -> None:
+    """Verify contiguous groups, LGBMRanker fit, latency benchmark, and importance plot."""
     bad_df = pd.DataFrame({"visitorid": [1, 2, 1], "itemid": [10, 11, 12]})
     with pytest.raises(ValueError, match="contiguously"):
         make_lgb_groups(bad_df)
@@ -235,13 +289,24 @@ def test_lgbm_ranker_group_contiguity_and_fit() -> None:
     assert len(groups) == feat_df["visitorid"].nunique()
 
     ranker = train_lambdarank(feat_df, feat_df, feature_cols, n_threads=1, seed=42)
-    scores = ranker.predict(feat_df[feature_cols].astype(np.float32))
+    x_mat = feat_df[feature_cols].astype(np.float32)
+    scores = ranker.predict(x_mat)
     assert scores.shape == (len(feat_df),)
     assert np.all(np.isfinite(scores))
 
     probs = calibrate_p_click_proxy(scores, feat_df["label"].to_numpy(), scores)
     assert probs.dtype == np.float32
     assert np.all((probs > 0.0) & (probs < 1.0))
+
+    lat = benchmark_scoring_latency(
+        ranker, x_mat, candidates_per_query=12, n_queries=10, seed=42
+    )
+    assert lat["p50_ms"] >= 0.0 and lat["p95_ms"] >= lat["p50_ms"]
+
+    imp_png = tmp_path / "feature_importance.png"
+    top_imp = export_feature_importance(ranker, feature_cols, imp_png)
+    assert len(top_imp) == 10
+    assert imp_png.exists() and imp_png.stat().st_size > 0
 
 
 def test_stage1_retrieval_shapes_and_finite_scores() -> None:
@@ -310,7 +375,7 @@ def test_tradeoff_audit_alpha_sweep_and_gini_edge_cases(tmp_path: Path) -> None:
 
     zero_range_df = const_preds.copy()
     zero_range_df["p_click_proxy"] = np.float32(0.5)
-    s_zero = compute_alpha_rerank_scores(zero_range_df, alpha=0.0)
+    s_zero = compute_alpha_rerank_scores(zero_range_df, alpha=0.5)
     assert np.all(np.isfinite(s_zero))
     assert np.allclose(s_zero.to_numpy(), 0.0)
 

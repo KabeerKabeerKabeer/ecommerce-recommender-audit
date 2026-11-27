@@ -158,7 +158,7 @@ def run_audit_1_popularity_vs_discovery(
     items_df: pd.DataFrame,
     k: int = 10,
 ) -> pd.DataFrame:
-    """Audit 1: Popularity concentration vs catalog coverage and tail discovery."""
+    """Audit 1: Popularity concentration vs catalog coverage and active-tail discovery."""
     catalog_ids = items_df["itemid"].drop_duplicates().astype(np.int64)
     pred_views = (
         preds_df.groupby("itemid", as_index=False)["item_train_views"]
@@ -183,9 +183,16 @@ def run_audit_1_popularity_vs_discovery(
     ).reset_index(drop=True)
 
     n_catalog = len(catalog_df)
-    n_head = max(1, math.ceil(0.20 * n_catalog)) if n_catalog > 0 else 0
-    tail_items = set(catalog_df.iloc[n_head:]["itemid"].tolist())
     catalog_set = set(catalog_df["itemid"].tolist())
+
+    # Define Head (top 20%) vs Tail (bottom 80%) over active catalog items (views > 0)
+    # so zero-event dead stock does not inflate the head threshold and mask discovery.
+    active_df = catalog_df[catalog_df["item_train_views"] > 0].reset_index(drop=True)
+    tail_universe = active_df if len(active_df) > 0 else catalog_df
+    n_head_active = (
+        max(1, math.ceil(0.20 * len(tail_universe))) if len(tail_universe) > 0 else 0
+    )
+    active_head_items = set(tail_universe.iloc[:n_head_active]["itemid"].tolist())
 
     rows: list[dict[str, object]] = []
     for model_col in ("pop_score", "covis_score", "lgbm_score"):
@@ -207,7 +214,9 @@ def run_audit_1_popularity_vs_discovery(
             coverage = 0.0
 
         tail_share = (
-            float(top_k["itemid"].isin(tail_items).mean()) if len(top_k) > 0 else 0.0
+            float((~top_k["itemid"].isin(active_head_items)).mean())
+            if len(top_k) > 0
+            else 0.0
         )
         mean_pop = (
             float(top_k["item_train_views"].mean()) if len(top_k) > 0 else 0.0
@@ -275,19 +284,31 @@ def compute_alpha_rerank_scores(
     preds_df: pd.DataFrame,
     alpha: float,
 ) -> pd.Series:
-    """Compute alpha-blended CTR vs min-max normalized expected margin score."""
+    """Compute scale-normalized alpha-blended CTR vs expected margin score per visitor.
+
+    Normalizing both p_click_proxy and expected gross margin into [0, 1] per visitor
+    prevents sparse click probabilities (~1e-3) from being swamped by normalized margin.
+    """
     if not 0.0 <= alpha <= 1.0:
         raise ValueError(f"alpha must be in [0.0, 1.0], got {alpha}.")
     p_click = np.clip(
         preds_df["p_click_proxy"].to_numpy(dtype=np.float64), 0.0, 1.0
     )
     raw_ev = p_click * preds_df["expected_unit_margin"].to_numpy(dtype=np.float64)
+
+    pc_series = pd.Series(p_click, index=preds_df.index)
+    pc_min = pc_series.groupby(preds_df["visitorid"], sort=False).transform("min")
+    pc_max = pc_series.groupby(preds_df["visitorid"], sort=False).transform("max")
+    pc_range = pc_max - pc_min
+    norm_pc = np.where(pc_range > 1e-12, (pc_series - pc_min) / pc_range, 0.0)
+
     ev_series = pd.Series(raw_ev, index=preds_df.index)
-    grp_min = ev_series.groupby(preds_df["visitorid"], sort=False).transform("min")
-    grp_max = ev_series.groupby(preds_df["visitorid"], sort=False).transform("max")
-    ev_range = grp_max - grp_min
-    norm_ev = np.where(ev_range > 1e-12, (ev_series - grp_min) / ev_range, 0.0)
-    blended = alpha * p_click + (1.0 - alpha) * norm_ev
+    ev_min = ev_series.groupby(preds_df["visitorid"], sort=False).transform("min")
+    ev_max = ev_series.groupby(preds_df["visitorid"], sort=False).transform("max")
+    ev_range = ev_max - ev_min
+    norm_ev = np.where(ev_range > 1e-12, (ev_series - ev_min) / ev_range, 0.0)
+
+    blended = alpha * norm_pc + (1.0 - alpha) * norm_ev
     return pd.Series(blended.astype(np.float32), index=preds_df.index)
 
 
@@ -364,7 +385,10 @@ def plot_audit_1(audit1_df: pd.DataFrame, out_path: Path) -> None:
     panels = [
         ("gini_at_10", "Gini Inequality@10 (Lower = Less Bias)"),
         ("catalog_coverage_at_10", "Catalog Coverage@10 (Higher = Broader)"),
-        ("tail_item_share_at_10", "Bottom-80% Tail Share@10 (Higher = More Discovery)"),
+        (
+            "tail_item_share_at_10",
+            "Active-Catalog Bottom-80% Tail Share@10",
+        ),
         ("mean_item_train_views_at_10", "Mean Item Train Views@10"),
     ]
     fig, axes = plt.subplots(2, 2, figsize=(13, 9))
@@ -375,7 +399,7 @@ def plot_audit_1(audit1_df: pd.DataFrame, out_path: Path) -> None:
         ax.tick_params(axis="x", labelsize=10)
         y_max = float(np.max(vals)) if len(vals) > 0 else 0.0
         if y_max > 0.0:
-            ax.set_ylim(0.0, y_max * 1.15)
+            ax.set_ylim(0.0, y_max * 1.16)
         for bar, val in zip(bars, vals, strict=True):
             if 0.0 < val < 0.01:
                 fmt = f"{val:.4f}"
@@ -466,51 +490,52 @@ def plot_audit_3(audit3_df: pd.DataFrame, out_path: Path) -> None:
     )
     piv = piv.sort_values("alpha").reset_index(drop=True)
 
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(14, 5.5))
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(14.5, 5.8))
     ax1.plot(
         piv["expected_ctr_at_10"],
         piv["expected_gross_margin_at_10"],
         marker="o",
-        linewidth=2.2,
+        linewidth=2.3,
+        markersize=7,
         color="#1f77b4",
     )
-    clustered: list[tuple[float, float, list[float]]] = []
-    for _, row in piv.iterrows():
-        x_val = float(row["expected_ctr_at_10"])
-        y_val = float(row["expected_gross_margin_at_10"])
-        a_val = float(row["alpha"])
-        placed = False
-        for cx, cy, alphas_grp in clustered:
-            if abs(x_val - cx) <= 1e-6 and abs(y_val - cy) <= 0.05:
-                alphas_grp.append(a_val)
-                placed = True
-                break
-        if not placed:
-            clustered.append((x_val, y_val, [a_val]))
 
-    for cx, cy, alphas_grp in clustered:
-        if len(alphas_grp) == 1:
-            lbl = f"a={alphas_grp[0]:.1f}"
-        else:
-            lbl = f"a={min(alphas_grp):.1f}-{max(alphas_grp):.1f}"
-        ha = "right" if cx > float(piv["expected_ctr_at_10"].mean()) else "left"
-        dx = -8 if ha == "right" else 8
+    # Smart offsets to prevent overlapping annotations along steep/knee regions
+    offsets: dict[float, tuple[int, int, str]] = {
+        0.0: (6, -15, "left"),
+        0.2: (8, 7, "left"),
+        0.4: (8, 8, "left"),
+        0.5: (-12, -16, "right"),
+        0.6: (10, 12, "left"),
+        0.8: (10, -2, "left"),
+        1.0: (-10, 2, "right"),
+    }
+    for _, row in piv.iterrows():
+        a_val = round(float(row["alpha"]), 1)
+        dx, dy, ha = offsets.get(a_val, (6, 5, "left"))
+        arrow = (
+            {"arrowstyle": "-", "color": "#64748b", "lw": 0.7}
+            if a_val in (0.5, 0.6)
+            else None
+        )
         ax1.annotate(
-            lbl,
-            (cx, cy),
+            f"a={a_val:.1f}",
+            (row["expected_ctr_at_10"], row["expected_gross_margin_at_10"]),
             textcoords="offset points",
-            xytext=(dx, 4),
+            xytext=(dx, dy),
             ha=ha,
-            fontsize=9,
+            fontsize=8.6,
             fontweight="bold",
+            arrowprops=arrow,
         )
     ax1.set_title(
-        "CTR vs. Expected Gross Margin Pareto Frontier",
+        "Scale-Normalized CTR vs. Margin Pareto Frontier",
         fontsize=12,
         fontweight="bold",
     )
     ax1.set_xlabel("Expected CTR Proxy @10", fontsize=10)
     ax1.set_ylabel("Expected Gross Margin @10 (Proxy Units)", fontsize=10)
+    ax1.margins(x=0.14, y=0.14)
 
     base_row = piv.loc[piv["alpha"] == piv["alpha"].max()].iloc[0]
     base_ctr = max(1e-9, float(base_row["expected_ctr_at_10"]))
@@ -524,6 +549,7 @@ def plot_audit_3(audit3_df: pd.DataFrame, out_path: Path) -> None:
         piv["alpha"],
         ctr_delta,
         marker="s",
+        linewidth=2.2,
         label="CTR Proxy % vs a=1.0",
         color="#d95f02",
     )
@@ -531,16 +557,18 @@ def plot_audit_3(audit3_df: pd.DataFrame, out_path: Path) -> None:
         piv["alpha"],
         margin_delta,
         marker="^",
+        linewidth=2.2,
         label="Expected Margin % vs a=1.0",
         color="#1b9e77",
     )
+    ax2.axvspan(0.5, 0.8, color="#d1fae5", alpha=0.45, label="Operating Knee (a=0.5-0.8)")
     ax2.axhline(0.0, color="#6b7280", linestyle="--", linewidth=1.0)
     ax2.set_title(
         "Relative Impact Across Alpha Weight", fontsize=12, fontweight="bold"
     )
     ax2.set_xlabel("Alpha (1.0 = Pure CTR, 0.0 = Pure Margin)", fontsize=10)
     ax2.set_ylabel("% Change vs. Pure CTR (alpha=1.0)", fontsize=10)
-    ax2.legend(fontsize=9)
+    ax2.legend(fontsize=8.5, loc="center left", framealpha=0.95)
 
     fig.suptitle(
         "Audit 3: CTR Optimization vs. Expected Gross Margin Tradeoff",

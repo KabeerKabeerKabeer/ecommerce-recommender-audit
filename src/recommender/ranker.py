@@ -8,10 +8,12 @@ import ctypes.wintypes as wt
 import gc
 import json
 import os
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
 import lightgbm as lgb
+import matplotlib
 import mlflow
 import mlflow.lightgbm
 import numpy as np
@@ -22,10 +24,14 @@ from dotenv import load_dotenv
 from mlflow.models import infer_signature
 from sklearn.linear_model import LogisticRegression
 
-from src.recommender import LABEL_GAIN
-from src.recommender.candidates import Stage1Retriever
-from src.recommender.features import build_feature_matrix
-from src.recommender.split import load_and_split_events, sample_query_visitors
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+import seaborn as sns  # noqa: E402
+
+from src.recommender import LABEL_GAIN  # noqa: E402
+from src.recommender.candidates import Stage1Retriever  # noqa: E402
+from src.recommender.features import build_feature_matrix  # noqa: E402
+from src.recommender.split import load_and_split_events, sample_query_visitors  # noqa: E402
 
 TEST_PREDICTIONS_SCHEMA: dict[str, str] = {
     "visitorid": "int64",
@@ -252,6 +258,117 @@ def evaluate_ranking_metrics(
     }
 
 
+def benchmark_scoring_latency(
+    ranker: lgb.LGBMRanker,
+    x_test: pd.DataFrame,
+    candidates_per_query: int = 60,
+    n_queries: int = 500,
+    seed: int = 42,
+) -> dict[str, float]:
+    """Measure per-request Stage 2 CPU scoring latency (ms) over candidate pools."""
+    if len(x_test) == 0:
+        return {"p50_ms": 0.0, "p95_ms": 0.0, "p99_ms": 0.0, "mean_ms": 0.0}
+
+    booster = ranker.booster_
+    arr = x_test.to_numpy(dtype=np.float32, copy=False)
+    n_rows = len(arr)
+    pool_size = min(candidates_per_query, n_rows)
+    rng = np.random.default_rng(seed)
+
+    # Warm up thread pool / cache before timing
+    for _ in range(10):
+        booster.predict(arr[:pool_size])
+
+    latencies_ms: list[float] = []
+    max_start = max(1, n_rows - pool_size + 1)
+    starts = rng.integers(0, max_start, size=n_queries)
+    for start in starts:
+        batch = arr[int(start) : int(start) + pool_size]
+        t0 = time.perf_counter()
+        booster.predict(batch)
+        latencies_ms.append((time.perf_counter() - t0) * 1000.0)
+
+    lat_arr = np.asarray(latencies_ms, dtype=np.float64)
+    return {
+        "candidates_per_query": float(pool_size),
+        "n_queries": float(n_queries),
+        "p50_ms": round(float(np.percentile(lat_arr, 50)), 4),
+        "p95_ms": round(float(np.percentile(lat_arr, 95)), 4),
+        "p99_ms": round(float(np.percentile(lat_arr, 99)), 4),
+        "mean_ms": round(float(np.mean(lat_arr)), 4),
+    }
+
+
+def export_feature_importance(
+    ranker: lgb.LGBMRanker,
+    feature_cols: list[str],
+    out_path: Path,
+    top_n: int = 15,
+) -> list[dict[str, object]]:
+    """Save horizontal bar chart of gain-based feature importance and return top items."""
+    gains = ranker.booster_.feature_importance(importance_type="gain").astype(
+        np.float64
+    )
+    total_gain = float(gains.sum())
+    shares = gains / total_gain if total_gain > 0.0 else np.zeros_like(gains)
+
+    imp_df = (
+        pd.DataFrame(
+            {
+                "feature": feature_cols,
+                "gain": gains,
+                "gain_share": shares,
+            }
+        )
+        .sort_values("gain", ascending=False)
+        .reset_index(drop=True)
+    )
+
+    plot_df = imp_df.head(top_n).iloc[::-1]
+    sns.set_theme(style="whitegrid", context="notebook")
+    fig, ax = plt.subplots(figsize=(10.5, 6.0))
+    bars = ax.barh(
+        plot_df["feature"],
+        plot_df["gain_share"] * 100.0,
+        color="#2b5c8f",
+        edgecolor="#1d3557",
+        linewidth=0.7,
+    )
+    max_pct = float((plot_df["gain_share"] * 100.0).max()) if len(plot_df) else 1.0
+    ax.set_xlim(0.0, max(max_pct * 1.18, 5.0))
+    ax.set_xlabel("Share of Total Split Gain (%)", fontsize=10.5)
+    ax.set_title(
+        "Stage 2 LGBMRanker Feature Importance (Top 15 by Split Gain)",
+        fontsize=12.5,
+        fontweight="bold",
+        pad=10,
+    )
+    for bar, pct in zip(bars, plot_df["gain_share"] * 100.0, strict=True):
+        ax.text(
+            bar.get_width() + max_pct * 0.015,
+            bar.get_y() + bar.get_height() / 2.0,
+            f"{pct:.1f}%",
+            va="center",
+            ha="left",
+            fontsize=9.0,
+            fontweight="bold",
+            color="#1f2933",
+        )
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.tight_layout()
+    fig.savefig(out_path, dpi=150, bbox_inches="tight")
+    plt.close(fig)
+
+    return [
+        {
+            "feature": str(row["feature"]),
+            "gain_share": round(float(row["gain_share"]), 6),
+        }
+        for _, row in imp_df.head(10).iterrows()
+    ]
+
+
 def save_test_predictions_parquet(df: pd.DataFrame, out_path: Path) -> None:
     """Enforce exact 13-column schema and dtypes before writing Parquet."""
     ordered = df[list(TEST_PREDICTIONS_SCHEMA.keys())].copy()
@@ -378,6 +495,10 @@ def run_pipeline(
     )
 
     stage2_rows: list[dict[str, object]] = []
+    cold_df = test_df[test_df["is_cold_start_user"] == 1]
+    ret_df = test_df[test_df["is_cold_start_user"] == 0]
+    segment_by_model: dict[str, dict[str, dict[str, float]]] = {}
+
     for model_name, col in (
         ("popularity_baseline", "pop_score"),
         ("covisitation_only", "covis_score"),
@@ -386,15 +507,15 @@ def run_pipeline(
     ):
         res = evaluate_ranking_metrics(test_df, splits.test_target, col)
         stage2_rows.append({"model": model_name, **res})
+        segment_by_model[model_name] = {
+            "cold_start": evaluate_ranking_metrics(cold_df, splits.test_target, col),
+            "returning": evaluate_ranking_metrics(ret_df, splits.test_target, col),
+        }
 
-    cold_df = test_df[test_df["is_cold_start_user"] == 1]
-    ret_df = test_df[test_df["is_cold_start_user"] == 0]
-    by_segment = {
-        "cold_start": evaluate_ranking_metrics(
-            cold_df, splits.test_target, "lgbm_score"
-        ),
-        "returning": evaluate_ranking_metrics(ret_df, splits.test_target, "lgbm_score"),
-    }
+    by_segment = segment_by_model["lgbm_lambdarank"]
+    scoring_latency = benchmark_scoring_latency(
+        ranker, x_test, candidates_per_query=max_candidates, n_queries=500, seed=seed
+    )
 
     models_dir.mkdir(parents=True, exist_ok=True)
     model_txt_path = models_dir / "lgbm_lambdarank.txt"
@@ -402,6 +523,10 @@ def run_pipeline(
 
     preds_path = processed_dir / "test_predictions.parquet"
     save_test_predictions_parquet(test_df, preds_path)
+
+    reports_dir.mkdir(parents=True, exist_ok=True)
+    feat_imp_png = reports_dir / "figures" / "feature_importance.png"
+    top_features = export_feature_importance(ranker, feature_cols, feat_imp_png)
 
     peak_rss_mb = round(get_peak_rss_mb(), 2)
     metrics_payload: dict[str, object] = {
@@ -416,9 +541,10 @@ def run_pipeline(
         "stage1_recall": stage1_recall,
         "stage2_ranking": stage2_rows,
         "by_segment": by_segment,
+        "scoring_latency_ms": scoring_latency,
+        "feature_importance_top10": top_features,
     }
 
-    reports_dir.mkdir(parents=True, exist_ok=True)
     metrics_path = reports_dir / "recommender_metrics.json"
     metrics_path.write_text(json.dumps(metrics_payload, indent=2), encoding="utf-8")
 
@@ -427,31 +553,50 @@ def run_pipeline(
     x_sample = x_test.head(5)
     signature = infer_signature(x_sample, ranker.booster_.predict(x_sample))
 
-    with mlflow.start_run(run_name="two_stage_covis_svd_lgbm"):
-        mlflow.log_params(
-            {
-                "max_train_queries": max_train_queries,
-                "max_val_queries": max_val_queries,
-                "max_test_queries": max_test_queries,
-                "max_candidates": max_candidates,
-                "n_threads": n_threads,
-                "seed": seed,
+    # Log all 4 benchmark models as separate MLflow runs for side-by-side comparison
+    for row in stage2_rows:
+        model_name = str(row["model"])
+        seg_m = segment_by_model[model_name]
+        is_lgbm = model_name == "lgbm_lambdarank"
+        with mlflow.start_run(run_name=model_name):
+            mlflow.log_params(
+                {
+                    "model_family": model_name,
+                    "max_train_queries": max_train_queries,
+                    "max_val_queries": max_val_queries,
+                    "max_test_queries": max_test_queries,
+                    "max_candidates": max_candidates,
+                    "n_threads": n_threads,
+                    "seed": seed,
+                }
+            )
+            run_metrics: dict[str, float] = {
+                "ndcg_at_5": float(row["ndcg_at_5"]),
+                "ndcg_at_10": float(row["ndcg_at_10"]),
+                "recall_at_10": float(row["recall_at_10"]),
+                "mrr_at_10": float(row["mrr_at_10"]),
+                "cold_start_ndcg_at_10": float(seg_m["cold_start"]["ndcg_at_10"]),
+                "returning_ndcg_at_10": float(seg_m["returning"]["ndcg_at_10"]),
             }
-        )
-        mlflow.log_metrics(
-            {
-                "peak_rss_mb": peak_rss_mb,
-                **stage1_recall,
-                **{f"lgbm_{k}": v for k, v in stage2_rows[-1].items() if k != "model"},
-            }
-        )
-        mlflow.log_artifact(str(metrics_path))
-        mlflow.lightgbm.log_model(
-            lgb_model=ranker.booster_,
-            name="lgbm_lambdarank",
-            signature=signature,
-            input_example=x_sample,
-        )
+            if is_lgbm:
+                run_metrics.update(
+                    {
+                        "peak_rss_mb": peak_rss_mb,
+                        "latency_p50_ms": float(scoring_latency["p50_ms"]),
+                        "latency_p95_ms": float(scoring_latency["p95_ms"]),
+                        **stage1_recall,
+                    }
+                )
+            mlflow.log_metrics(run_metrics)
+            if is_lgbm:
+                mlflow.log_artifact(str(metrics_path))
+                mlflow.log_artifact(str(feat_imp_png))
+                mlflow.lightgbm.log_model(
+                    lgb_model=ranker.booster_,
+                    name="lgbm_lambdarank",
+                    signature=signature,
+                    input_example=x_sample,
+                )
 
     return metrics_payload
 
